@@ -113,3 +113,86 @@ for v in vertices:
 - **MTZ:** grau de saída=1, grau de entrada=1, e `u_i − u_j + n·x_ij ≤ n−1` para matar sub-rotas.
 - **Dados do repo:** grafo completo, 10 cidades → **OPTIMAL, custo 10**, rota `1→10→9→...→2→1`.
 - **Inviável quando:** grafo incompleto (ex: cidade sem arco de saída) → grau não fecha → INFEASIBLE.
+
+---
+
+## 6. Funcionalidades extras pedidas pelo professor
+
+Cada item: **X = equação algébrica**, **Y = implementação** (cola antes de `solver.Solve()`), e o resultado real já testado com os dados do repo.
+
+### 6.1 Precedência — passar por um nó ANTES de outro
+
+Usa os sequenciadores `u`. Como `u_i` é a ordem de visita, "visitar a cidade `a` antes da `b`" é só dizer que a posição de `a` é menor.
+
+**X (equação):** para visitar `a` antes de `b`:
+```
+u_a ≤ u_b − 1        (equivalente a  u_a < u_b)
+```
+
+**Y (implementação):** ex. cidade 3 antes da cidade 8:
+```python
+solver.Add(u[3] <= u[8] - 1)
+```
+
+**Resultado testado:**
+```
+Custo: 10.0 | Rota: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 1
+```
+A rota ótima livre ia `...9→8→...` (8 antes de 3). Com a precedência, o solver vira o sentido do ciclo: agora 3 vem antes de 8. Custo continua 10 porque o ciclo "ao contrário" também só usa arcos de custo 1.
+
+> Observação de prova: não force precedência **envolvendo a origem** — ela já está ancorada em `u=1` (sempre a primeira), então `u_origem ≤ u_b−1` é redundante e `u_b ≤ u_origem−1` é impossível (vira INFEASIBLE).
+
+### 6.2 Implicação entre arcos — se usar o arco A, tem que usar o arco B
+
+Relação lógica "se A então B" entre duas binárias. Como `x` é 0/1, `x_A ≤ x_B` já garante: se `x_A=1`, obriga `x_B=1`; se `x_A=0`, `x_B` fica livre.
+
+**X (equação):** "usar `(i,j)` implica usar `(k,l)`":
+```
+x_ij ≤ x_kl        (ou seja  x_ij − x_kl ≤ 0)
+```
+
+**Y (implementação):** ex. "se usar `1→6` então tem que usar `7→8`":
+```python
+solver.Add(x[(1, 6)] <= x[(7, 8)])
+```
+
+**Resultado testado:**
+- Só com a implicação: custo **10**, rota `1→10→9→...→2→1` (inalterada). Faz sentido — o ótimo **não usa** `1→6`, então `x_{1,6}=0` e a regra fica satisfeita de graça.
+- Para ver o efeito, force também o gatilho (`solver.Add(x[(1,6)] == 1)`): aí o solver é obrigado a usar `7→8` junto. Resultado:
+```
+Custo: 58.0 | Rota: 1 -> 6 -> 7 -> 8 -> 9 -> 10 -> 5 -> 4 -> 3 -> 2 -> 1
+```
+A rota inclui `1→6` **e** `7→8`, exatamente como a implicação exige.
+
+> Variações úteis: `x_ij == x_kl` (um se e só se o outro); `x_ij + x_kl <= 1` (no máximo um dos dois — proíbe usar ambos).
+
+### 6.3 Achar o segundo melhor caminho
+
+Técnica do **corte "no-good"** (proibir a solução já encontrada). Resolve o ótimo, descobre quais arcos ele usou, e adiciona uma restrição que proíbe usar **todos eles ao mesmo tempo** — forçando mudar pelo menos um arco. Resolve de novo → próximo melhor.
+
+**X (equação):** seja `S*` o conjunto dos `n` arcos da rota ótima:
+```
+Σ_{(i,j) ∈ S*} x_ij ≤ n − 1
+```
+Como a rota tem `n` arcos, isso impede repetir os `n` simultaneamente → no mínimo um arco diferente.
+
+**Y (implementação):** depois do primeiro `Solve()`, com a rota ótima guardada:
+```python
+# 1) resolve o ótimo e coleta os arcos usados
+status = solver.Solve()
+arcos_otimos = [(i, j) for (i, j) in x if x[(i, j)].solution_value() > 0.5]
+
+# 2) proíbe repetir exatamente esse conjunto (no-good cut)
+solver.Add(sum(x[(i, j)] for (i, j) in arcos_otimos) <= len(arcos_otimos) - 1)
+
+# 3) resolve de novo → segundo melhor
+status = solver.Solve()
+```
+
+**Resultado testado:**
+```
+Ótimo          : Custo 10.0 | 1 -> 10 -> 9 -> 8 -> 7 -> 6 -> 5 -> 4 -> 3 -> 2 -> 1
+Segundo melhor : Custo 10.0 | 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 1
+```
+
+> **Detalhe que impressiona na prova:** o segundo melhor deu **mesmo custo (10)**. Não é erro — este grafo tem **duas rotas co-ótimas**: o mesmo ciclo barato percorrido nos dois sentidos. O corte proibiu o primeiro sentido, e o solver achou o segundo, igualmente ótimo. Só a partir do **terceiro** caminho o custo subiria. Para sempre piorar o custo, bastaria repetir o corte a cada iteração (loop de k-ésimo melhor).
